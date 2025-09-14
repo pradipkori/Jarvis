@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Jarvis</title>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+
+  <!-- MathJax -->
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']] },
+      svg: { fontCache: 'global' }
+    };
+  </script>
+  <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+
+  <!-- Tesseract.js -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+
+  <!-- SiriWave -->
+  <script src="https://cdn.jsdelivr.net/npm/siriwave/dist/siriwave.umd.min.js"></script>
+</head>
+
+<body>
+  <!-- Sidebar -->
+  <div id="sidebar">
+    <div class="sidebar-header">
+      <h2>JARVIS</h2>
+    </div>
+    <button id="newChat">➕ New Chat</button>
+    <div id="chatList"></div>
+
+    <div class="sidebar-bottom">
+      <button class="sidebar-action-btn">👤 Profile</button>
+      <button class="sidebar-action-btn">⚙️ Settings</button>
+    </div>
+  </div>
+
+  <!-- Toggle Button -->
+  <button id="toggleSidebar" class="sidebar-toggle">☰</button>
+
+  <!-- Main App -->
+  <div class="app-container">
+    <div class="container">
+      <div class="jarvis-title">JARVIS</div>
+
+      <div class="square">
+        <span></span>
+        <span></span>
+        <span></span>
+        <div id="wave-container" style="width:100%; height:150px;"></div>
+      </div>
+
+      <div class="chat-box" id="chatBox"></div>
+    </div>
+  </div>
+
+  <!-- Chat Input -->
+  <div class="chat-input">
+    <button id="fileBtn">+</button>
+    <input type="text" id="userInput" placeholder="Type your question...">
+    <button id="micBtn">🎤</button>
+    <button id="sendBtn">▶</button>
+    <button id="stopBtn">■</button>
+    <input type="file" id="fileInput" accept=".pdf, image/*">
+  </div>
+
+  <!-- External Script -->
+  <script>
+    document.addEventListener("DOMContentLoaded", () => {
+      // SiriWave
+      let siriWave;
+      const waveContainer = document.getElementById("wave-container");
+      if (waveContainer) {
+        siriWave = new SiriWave({
+          container: waveContainer,
+          width: waveContainer.offsetWidth,
+          height: waveContainer.offsetHeight,
+          style: "ios9",
+          autostart: true,
+          amplitude: 1.5,
+          speed: 0.15
+        });
+      }
+
+      // Voice output
+      let synth = window.speechSynthesis;
+      let utterance;
+
+      function speak(text) {
+        if (synth.speaking) synth.cancel();
+        utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "en-US";
+        utterance.onstart = () => { if (siriWave) siriWave.setAmplitude(2); };
+        utterance.onend = () => { if (siriWave) siriWave.setAmplitude(0); };
+        synth.speak(utterance);
+      }
+
+      function stopSpeak() {
+        if (synth.speaking) synth.cancel();
+        if (siriWave) siriWave.setAmplitude(0);
+      }
+
+      // Sidebar toggle
+      const toggleSidebarBtn = document.getElementById('toggleSidebar');
+      const sidebar = document.getElementById('sidebar');
+      toggleSidebarBtn.addEventListener('click', () => {
+        sidebar.classList.toggle('collapsed');
+      });
+
+      // Chat system
+      const newChatBtn = document.getElementById('newChat');
+      const chatList = document.getElementById('chatList');
+      const chatBox = document.getElementById('chatBox');
+      let chats = JSON.parse(localStorage.getItem("chats")) || [];
+      let activeChatIndex = null;
+
+      function saveChats() {
+        localStorage.setItem("chats", JSON.stringify(chats));
+      }
+
+      function renderChats() {
+        chatList.innerHTML = "";
+        chats.forEach((chat, i) => {
+          const div = document.createElement("div");
+          div.className = "chat-item";
+          if (i === activeChatIndex) div.classList.add("active-chat");
+
+          const title = document.createElement("span");
+          title.textContent = chat.title || "Untitled Chat";
+          title.className = "chat-title";
+          title.onclick = () => loadChat(i);
+
+          const delBtn = document.createElement("button");
+          delBtn.textContent = "🗑";
+          delBtn.className = "delete-chat-btn";
+          delBtn.onclick = (e) => { e.stopPropagation(); deleteChat(i); };
+
+          div.appendChild(title);
+          div.appendChild(delBtn);
+          chatList.appendChild(div);
+        });
+      }
+
+      function addChat() {
+        const chat = { title: "Chat " + (chats.length + 1), messages: [] };
+        chats.push(chat);
+        activeChatIndex = chats.length - 1;
+        saveChats();
+        renderChats();
+        loadChat(activeChatIndex);
+      }
+
+      function loadChat(index) {
+        activeChatIndex = index;
+        const chat = chats[index];
+        chatBox.innerHTML = "";
+        chat.messages.forEach(msg => {
+          if (msg.role === "user") addUserMessage(msg.text, false);
+          else addAssistantMessage(msg.text, msg.latex || null, false);
+        });
+        renderChats();
+      }
+
+      function deleteChat(index) {
+        if (!confirm("Delete this chat?")) return;
+        chats.splice(index, 1);
+        if (activeChatIndex === index) {
+          activeChatIndex = null;
+          chatBox.innerHTML = "";
+        }
+        saveChats();
+        renderChats();
+      }
+
+      function addUserMessage(message, save = true) {
+        const div = document.createElement("div");
+        div.className = "user-msg";
+        div.innerText = message;
+        chatBox.appendChild(div);
+        chatBox.scrollTop = chatBox.scrollHeight;
+        if (save && activeChatIndex !== null) {
+          chats[activeChatIndex].messages.push({ role: "user", text: message });
+          saveChats();
+        }
+      }
+
+      function addAssistantMessage(message, latex = null, save = true) {
+        const div = document.createElement("div");
+        div.className = "jarvis-msg";
+        div.innerText = message;
+        if (latex) {
+          const latexDiv = document.createElement("div");
+          latexDiv.innerHTML = `\\(${latex}\\)`;
+          div.appendChild(latexDiv);
+          if (window.MathJax) MathJax.typesetPromise([latexDiv]);
+        }
+        chatBox.appendChild(div);
+        chatBox.scrollTop = chatBox.scrollHeight;
+        if (save && activeChatIndex !== null) {
+          chats[activeChatIndex].messages.push({ role: "assistant", text: message, latex });
+          saveChats();
+        }
+      }
+
+      function showTyping() {
+        if (!document.getElementById("typingIndicator")) {
+          const indicator = document.createElement("div");
+          indicator.className = "typing-indicator";
+          indicator.id = "typingIndicator";
+          indicator.innerHTML = `<span class="dot"></span><span class="dot"></span><span class="dot"></span>Jarvis is thinking...`;
+          chatBox.appendChild(indicator);
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }
+      }
+
+      function hideTyping() {
+        const indicator = document.getElementById("typingIndicator");
+        if (indicator) indicator.remove();
+      }
+
+      // Chat input
+      const userInput = document.getElementById("userInput");
+      const sendBtn = document.getElementById("sendBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const micBtn = document.getElementById("micBtn");
+      const fileBtn = document.getElementById("fileBtn");
+      const fileInput = document.getElementById("fileInput");
+
+      async function handleUserMessage() {
+        const text = userInput.value.trim();
+        if (!text) return;
+        addUserMessage(text);
+        userInput.value = "";
+        showTyping();
+        try {
+          const res = await fetch("/api/jarvis", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: text }),
+          });
+          const data = await res.json();
+          hideTyping();
+          const reply = data.reply || "Sorry, could not process.";
+          addAssistantMessage(reply, data.latex || null);
+          speak(reply);
+        } catch (err) {
+          hideTyping();
+          addAssistantMessage("Error connecting to server.");
+          console.error(err);
+        }
+      }
+
+      sendBtn.addEventListener("click", handleUserMessage);
+      userInput.addEventListener("keypress", (e) => { if (e.key === "Enter") handleUserMessage(); });
+      stopBtn.addEventListener("click", stopSpeak);
+
+      // Mic
+      micBtn.addEventListener("click", async () => {
+        try {
+          const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+          recognition.lang = "en-US";
+          recognition.interimResults = false;
+          recognition.maxAlternatives = 1;
+          if (siriWave) siriWave.setAmplitude(2);
+          recognition.onresult = (e) => { userInput.value = e.results[0][0].transcript; handleUserMessage(); };
+          recognition.onerror = () => { if (siriWave) siriWave.setAmplitude(0); };
+          recognition.onend = () => { if (siriWave) siriWave.setAmplitude(0.5); };
+          recognition.start();
+        } catch {
+          alert("Speech recognition not supported.");
+        }
+      });
+
+      // File
+      fileBtn.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files[0];
+        if (!file) return;
+        addAssistantMessage("Processing file...");
+        const formData = new FormData();
+        formData.append("file", file);
+        try {
+          const res = await fetch("/upload", { method: "POST", body: formData });
+          const data = await res.json();
+          if (data.text) {
+            const response = await fetch("/api/gpt", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ prompt: data.text }),
+            });
+            const gptData = await response.json();
+            addAssistantMessage(gptData.answer);
+            speak(gptData.answer);
+          }
+        } catch (err) {
+          addAssistantMessage("Error processing file.");
+        }
+      });
+
+      // Initialize
+      renderChats();
+
+      // ✅ FIX 1: enable New Chat button
+      newChatBtn.addEventListener("click", addChat);
+
+      // ✅ FIX 2: auto-create first chat if none exist
+      if (chats.length === 0) {
+        addChat();
+      } else if (activeChatIndex === null && chats.length > 0) {
+        loadChat(0);
+      }
+    });
+  </script>
+</body>
+</html>
